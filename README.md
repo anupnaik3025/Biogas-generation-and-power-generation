@@ -4,9 +4,9 @@ A full-stack IoT and telemetry web application for monitoring organic waste feed
 
 ## Live Website (Public HTTPS — Anytime, Anywhere)
 
-- **Live Link**: **https://bioenergy-monitor.up.railway.app**
+- **Live Link**: **https://bioenergy-monitor.vercel.app**
 
-Hosted on Railway with a publicly trusted HTTPS certificate, unified React + Flask/Waitress server, automatic 5-second simulator telemetry, and zero-config SQLite cloud database (MySQL automatically used locally).
+Hosted on **Vercel** (frontend CDN with a clean HTTPS URL) proxying `/api/*` seamlessly to the **Railway** Python/Waitress backend with automatic 5-second simulator telemetry and zero-config SQLite cloud database (MySQL automatically used locally).
 
 ## One-Click Cloud Deployment
 
