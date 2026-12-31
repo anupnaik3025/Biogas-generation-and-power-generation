@@ -4,15 +4,15 @@ A full-stack IoT and telemetry web application for monitoring organic waste feed
 
 ## Live Website (Public HTTPS — Anytime, Anywhere)
 
-- **Live Link**: **https://bioenergy-monitor-production.up.railway.app**
+- **Live Link**: **https://bioenergy-monitor.up.railway.app**
 
 Hosted on Railway with a publicly trusted HTTPS certificate, unified React + Flask/Waitress server, automatic 5-second simulator telemetry, and zero-config SQLite cloud database (MySQL automatically used locally).
 
 ## One-Click Cloud Deployment
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/anupnaik3025/Biogas-generation-and-power-generation)
+[![Deploy with Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https://github.com/anupnaik3025/Biogas-generation-and-power-generation) [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/anupnaik3025/Biogas-generation-and-power-generation)
 
-The repo includes both [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile), so Railway, Render, Fly.io, or Cloud Run can build and launch the unified server in one click.
+The repo includes [`vercel.json`](vercel.json) (clean `*.vercel.app` frontend URL proxying `/api/*` to Railway), [`render.yaml`](render.yaml), and [`Dockerfile`](Dockerfile).
 
 ## Features
 
