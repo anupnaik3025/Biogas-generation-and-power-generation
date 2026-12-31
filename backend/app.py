@@ -3,6 +3,7 @@ import io
 import math
 import os
 import random
+import sqlite3
 import threading
 import time
 from datetime import date, datetime, timedelta, timezone
@@ -10,7 +11,11 @@ from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import mysql.connector
+try:
+    import mysql.connector
+except ImportError:
+    mysql = None
+
 from dotenv import load_dotenv
 from flask import Flask, Response, jsonify, redirect, request, send_from_directory
 from flask_cors import CORS
@@ -25,6 +30,24 @@ app = Flask(__name__, static_folder=None)
 app.json.sort_keys = False
 CORS(app)  # allow cross-origin calls if running separate dev server
 _alert_lock = threading.Lock()
+_sqlite_lock = threading.Lock()
+
+
+def get_db_backend():
+    """Return 'sqlite' or 'mysql' based on DB_BACKEND and configured env vars."""
+    configured = os.getenv("DB_BACKEND", "auto").strip().lower()
+    if configured in ("sqlite", "mysql"):
+        return configured
+    if os.getenv("DB_HOST") and mysql is not None:
+        return "mysql"
+    return "sqlite"
+
+
+def _sqlite_path():
+    raw = os.getenv("SQLITE_PATH", "").strip()
+    path = Path(raw) if raw else (BASE_DIR / "data" / "biogas.db")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return path
 
 
 def _db_config(include_db=True):
@@ -39,8 +62,98 @@ def _db_config(include_db=True):
     return cfg
 
 
+def _init_sqlite():
+    """Create SQLite schema and seed demo data if empty (used for zero-config cloud deploys)."""
+    with _sqlite_lock:
+        conn = sqlite3.connect(_sqlite_path(), timeout=15)
+        try:
+            cur = conn.cursor()
+            cur.executescript(
+                """
+                CREATE TABLE IF NOT EXISTS waste (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  waste_type TEXT NOT NULL,
+                  quantity_kg REAL NOT NULL CHECK (quantity_kg > 0),
+                  collected_on TEXT NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sensor_readings (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  temperature_c REAL,
+                  pressure_kpa REAL,
+                  gas_flow_lpm REAL,
+                  methane_pct REAL DEFAULT 62.0,
+                  power_kw REAL DEFAULT 0.0,
+                  source TEXT,
+                  recorded_at TEXT DEFAULT (datetime('now', 'localtime'))
+                );
+                CREATE INDEX IF NOT EXISTS idx_recorded_at ON sensor_readings (recorded_at);
+                CREATE TABLE IF NOT EXISTS biogas_production (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  volume_m3 REAL NOT NULL,
+                  produced_on TEXT NOT NULL UNIQUE
+                );
+                CREATE TABLE IF NOT EXISTS electricity (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  energy_kwh REAL NOT NULL,
+                  generated_on TEXT NOT NULL UNIQUE
+                );
+                CREATE TABLE IF NOT EXISTS alerts (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  alert_type TEXT NOT NULL,
+                  message TEXT NOT NULL,
+                  is_resolved INTEGER DEFAULT 0,
+                  created_at TEXT DEFAULT (datetime('now', 'localtime'))
+                );
+                CREATE TABLE IF NOT EXISTS thresholds (
+                  id INTEGER PRIMARY KEY AUTOINCREMENT,
+                  parameter TEXT NOT NULL UNIQUE,
+                  min_value REAL NOT NULL,
+                  max_value REAL NOT NULL
+                );
+                """
+            )
+            cur.executemany(
+                "INSERT OR IGNORE INTO thresholds (parameter, min_value, max_value) VALUES (?, ?, ?)",
+                [
+                    ("temperature_c", 25, 40),
+                    ("pressure_kpa", 0, 8),
+                    ("gas_flow_lpm", 1, 20),
+                    ("methane_pct", 50, 75),
+                ],
+            )
+            today = date.today()
+            if cur.execute("SELECT COUNT(*) FROM waste").fetchone()[0] == 0:
+                cur.executemany(
+                    "INSERT INTO waste (waste_type, quantity_kg, collected_on) VALUES (?, ?, ?)",
+                    [
+                        ("Food waste", 12, today.isoformat()),
+                        ("Vegetable peels", 8, (today - timedelta(days=1)).isoformat()),
+                    ],
+                )
+            sample_gas = [
+                (1.1, 6), (1.3, 5), (1.2, 4), (1.5, 3), (1.4, 2), (1.6, 1), (1.5, 0)
+            ]
+            for vol, days_ago in sample_gas:
+                d_str = (today - timedelta(days=days_ago)).isoformat()
+                cur.execute(
+                    "INSERT OR IGNORE INTO biogas_production (volume_m3, produced_on) VALUES (?, ?)",
+                    (vol, d_str),
+                )
+                cur.execute(
+                    "INSERT OR IGNORE INTO electricity (energy_kwh, generated_on) VALUES (?, ?)",
+                    (round(vol * 1.5, 2), d_str),
+                )
+            conn.commit()
+        finally:
+            conn.close()
+
+
 def ensure_database():
-    """Initialize database, apply schema upgrades, and seed default thresholds/readings."""
+    """Initialize database (SQLite or MySQL), apply schema upgrades, and seed defaults."""
+    if get_db_backend() == "sqlite":
+        _init_sqlite()
+        return
+
     db_name = os.getenv("DB_NAME", "biogas_db")
     conn = mysql.connector.connect(**_db_config(include_db=False))
     try:
@@ -94,8 +207,31 @@ def ensure_database():
         conn.close()
 
 
+def _normalize_param(v):
+    if isinstance(v, date) and not isinstance(v, datetime):
+        return v.isoformat()
+    if isinstance(v, datetime):
+        return v.strftime("%Y-%m-%d %H:%M:%S")
+    return v
+
+
 def query(sql, params=()):
-    """Run one SQL statement and return rows as JSON-safe dicts."""
+    """Run one SQL statement against MySQL or SQLite and return rows as JSON-safe dicts."""
+    if get_db_backend() == "sqlite":
+        sqlite_sql = sql.replace("%s", "?")
+        norm_params = tuple(_normalize_param(p) for p in params)
+        with _sqlite_lock:
+            db = sqlite3.connect(_sqlite_path(), timeout=15)
+            db.row_factory = sqlite3.Row
+            try:
+                cur = db.cursor()
+                cur.execute(sqlite_sql, norm_params)
+                rows = cur.fetchall() if cur.description else []
+                db.commit()
+                return [dict(r) for r in rows]
+            finally:
+                db.close()
+
     db = mysql.connector.connect(**_db_config(include_db=True))
     try:
         cur = db.cursor(dictionary=True)
@@ -116,6 +252,21 @@ def query(sql, params=()):
         db.close()
 
 
+def _latest_sensor_row():
+    rows = query("SELECT * FROM sensor_readings ORDER BY id DESC LIMIT 1")
+    if not rows:
+        return None
+    row = rows[0]
+    ts = row.get("recorded_at")
+    try:
+        recorded_dt = datetime.fromisoformat(str(ts))
+        age = max(0, int((datetime.now() - recorded_dt).total_seconds()))
+    except (TypeError, ValueError):
+        age = 999999
+    row["age"] = age
+    return row
+
+
 def add_alert(kind, message):
     """Create an open alert unless an identical alert type is already unresolved."""
     with _alert_lock:
@@ -131,21 +282,14 @@ def _compute_power_kw(flow_lpm, methane_pct):
 def save_reading(t, p, f, source, methane_pct=None, power_kw=None, recorded_at=None):
     ch4 = round(float(methane_pct), 2) if methane_pct is not None else 62.0
     kw = round(float(power_kw), 2) if power_kw is not None else _compute_power_kw(f, ch4)
+    ts = recorded_at if recorded_at is not None else datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
-    if recorded_at is not None:
-        query(
-            """INSERT INTO sensor_readings
-               (temperature_c,pressure_kpa,gas_flow_lpm,methane_pct,power_kw,source,recorded_at)
-               VALUES (%s,%s,%s,%s,%s,%s,%s)""",
-            (t, p, f, ch4, kw, source, recorded_at),
-        )
-    else:
-        query(
-            """INSERT INTO sensor_readings
-               (temperature_c,pressure_kpa,gas_flow_lpm,methane_pct,power_kw,source)
-               VALUES (%s,%s,%s,%s,%s,%s)""",
-            (t, p, f, ch4, kw, source),
-        )
+    query(
+        """INSERT INTO sensor_readings
+           (temperature_c,pressure_kpa,gas_flow_lpm,methane_pct,power_kw,source,recorded_at)
+           VALUES (%s,%s,%s,%s,%s,%s,%s)""",
+        (t, p, f, ch4, kw, source, ts),
+    )
 
     limits = {r["parameter"]: r for r in query("SELECT * FROM thresholds")}
 
@@ -245,8 +389,8 @@ def add_security_headers(response):
 
 @app.before_request
 def redirect_http_browser_to_https():
-    """Redirect browser HTTP page requests to HTTPS when TLS is enabled, keeping /api/* open for ESP32."""
-    if os.getenv("ENABLE_HTTPS", "true").strip().lower() not in ("true", "1", "yes"):
+    """Redirect browser HTTP page requests to HTTPS when local TLS is enabled, keeping /api/* open for ESP32."""
+    if os.getenv("ENABLE_HTTPS", "false").strip().lower() not in ("true", "1", "yes"):
         return None
     if request.is_secure or request.path.startswith("/api/"):
         return None
@@ -257,15 +401,21 @@ def redirect_http_browser_to_https():
     return redirect(target, code=302)
 
 
-@app.errorhandler(mysql.connector.Error)
-def db_error(error):
-    return jsonify(error=f"Database error: {error.msg}"), 500
+if mysql is not None:
+    @app.errorhandler(mysql.connector.Error)
+    def mysql_db_error(error):
+        return jsonify(error=f"Database error: {error.msg}"), 500
+
+
+@app.errorhandler(sqlite3.Error)
+def sqlite_db_error(error):
+    return jsonify(error=f"Database error: {error}"), 500
 
 
 @app.get("/api/health")
 def health():
     query("SELECT 1 AS ok")
-    return jsonify(status="ok")
+    return jsonify(status="ok", database=get_db_backend())
 
 
 @app.get("/api/dashboard")
@@ -278,10 +428,7 @@ def dashboard():
     waste_count = query("SELECT COUNT(*) AS v FROM waste")[0]["v"]
     open_alerts = query("SELECT COUNT(*) AS v FROM alerts WHERE is_resolved=0")[0]["v"]
 
-    latest_rows = query(
-        "SELECT *, TIMESTAMPDIFF(SECOND,recorded_at,NOW()) AS age FROM sensor_readings ORDER BY id DESC LIMIT 1"
-    )
-    latest_reading = latest_rows[0] if latest_rows else None
+    latest_reading = _latest_sensor_row()
     connected = bool(latest_reading) and latest_reading["age"] < 15
 
     pulse_rows = query(
@@ -293,7 +440,7 @@ def dashboard():
     )
     pulse = []
     for row in reversed(pulse_rows):
-        ts = row["recorded_at"]
+        ts = str(row["recorded_at"])
         time_label = ts.split(" ")[1] if " " in ts else ts
         pulse.append(
             {
@@ -380,10 +527,8 @@ def sensor_data():
 
 @app.get("/api/sensors/latest")
 def latest():
-    rows = query(
-        "SELECT *, TIMESTAMPDIFF(SECOND,recorded_at,NOW()) AS age FROM sensor_readings ORDER BY id DESC LIMIT 1"
-    )
-    connected = bool(rows) and rows[0]["age"] < 15  # stale data means offline
+    latest_reading = _latest_sensor_row()
+    connected = bool(latest_reading) and latest_reading["age"] < 15  # stale data means offline
     if not connected:
         add_alert("Sensor disconnected", "No reading in the last 15 seconds")
     history = query(
@@ -395,7 +540,7 @@ def latest():
     )
     return jsonify(
         connected=connected,
-        reading=rows[0] if rows else None,
+        reading=latest_reading,
         history=history,
     )
 
@@ -411,11 +556,18 @@ def biogas():
                 raise ValueError("Invalid volume")
         except (KeyError, ValueError, TypeError):
             return jsonify(error="Enter a valid non-negative biogas volume and date"), 400
-        query(
-            """INSERT INTO biogas_production (volume_m3, produced_on) VALUES (%s, %s)
-               ON DUPLICATE KEY UPDATE volume_m3 = VALUES(volume_m3)""",
-            (vol, day),
-        )
+        if get_db_backend() == "sqlite":
+            query(
+                """INSERT INTO biogas_production (volume_m3, produced_on) VALUES (%s, %s)
+                   ON CONFLICT(produced_on) DO UPDATE SET volume_m3 = excluded.volume_m3""",
+                (vol, day),
+            )
+        else:
+            query(
+                """INSERT INTO biogas_production (volume_m3, produced_on) VALUES (%s, %s)
+                   ON DUPLICATE KEY UPDATE volume_m3 = VALUES(volume_m3)""",
+                (vol, day),
+            )
         return jsonify(message="Biogas record saved"), 201
     return jsonify(query("SELECT produced_on AS day, volume_m3 AS value FROM biogas_production ORDER BY produced_on"))
 
@@ -431,11 +583,18 @@ def electricity():
                 raise ValueError("Invalid energy")
         except (KeyError, ValueError, TypeError):
             return jsonify(error="Enter a valid non-negative energy (kWh) and date"), 400
-        query(
-            """INSERT INTO electricity (energy_kwh, generated_on) VALUES (%s, %s)
-               ON DUPLICATE KEY UPDATE energy_kwh = VALUES(energy_kwh)""",
-            (kwh, day),
-        )
+        if get_db_backend() == "sqlite":
+            query(
+                """INSERT INTO electricity (energy_kwh, generated_on) VALUES (%s, %s)
+                   ON CONFLICT(generated_on) DO UPDATE SET energy_kwh = excluded.energy_kwh""",
+                (kwh, day),
+            )
+        else:
+            query(
+                """INSERT INTO electricity (energy_kwh, generated_on) VALUES (%s, %s)
+                   ON DUPLICATE KEY UPDATE energy_kwh = VALUES(energy_kwh)""",
+                (kwh, day),
+            )
         return jsonify(message="Electricity record saved"), 201
     return jsonify(query("SELECT generated_on AS day, energy_kwh AS value FROM electricity ORDER BY generated_on"))
 
@@ -482,6 +641,16 @@ def thresholds():
 def report_rows():
     fmt = "%Y-%m" if request.args.get("type") == "monthly" else "%Y-%m-%d"
     # combine waste, gas and power per period
+    if get_db_backend() == "sqlite":
+        return query(
+            """SELECT strftime(%s, d) AS period, SUM(w) AS waste_kg, SUM(g) AS biogas_m3, SUM(e) AS energy_kwh
+          FROM (SELECT collected_on d, quantity_kg w, 0 g, 0 e FROM waste
+          UNION ALL SELECT produced_on, 0, volume_m3, 0 FROM biogas_production
+          UNION ALL SELECT generated_on, 0, 0, energy_kwh FROM electricity) x
+          WHERE d IS NOT NULL
+          GROUP BY period ORDER BY period DESC""",
+            (fmt,),
+        )
     return query(
         """SELECT DATE_FORMAT(d,%s) AS period, SUM(w) AS waste_kg, SUM(g) AS biogas_m3, SUM(e) AS energy_kwh
       FROM (SELECT collected_on d, quantity_kg w, 0 g, 0 e FROM waste
@@ -611,6 +780,7 @@ def ensure_tls_cert():
 def start_server():
     try:
         ensure_database()
+        print(f"Database ready ({get_db_backend()}).")
     except Exception as error:
         print("Database init warning:", error)
 
@@ -623,7 +793,7 @@ def start_server():
 
     http_port = int(os.getenv("PORT", "5050"))
     https_port = int(os.getenv("HTTPS_PORT", "5443"))
-    enable_https = os.getenv("ENABLE_HTTPS", "true").strip().lower() in ("true", "1", "yes")
+    enable_https = os.getenv("ENABLE_HTTPS", "false").strip().lower() in ("true", "1", "yes")
 
     if enable_https:
         try:
@@ -660,7 +830,7 @@ def start_server():
         except Exception as error:
             print("HTTPS init warning (falling back to HTTP):", error)
 
-    print(f"BIOENERGY MONITOR running at http://127.0.0.1:{http_port}/")
+    print(f"BIOENERGY MONITOR running at http://0.0.0.0:{http_port}/")
     try:
         from waitress import serve
 

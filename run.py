@@ -25,10 +25,14 @@ def _port_open(host: str, port: int, timeout: float = 1.0) -> bool:
 
 
 def ensure_mysql_running():
-    """Start local MySQL automatically on Windows if 127.0.0.1:3306 is not yet listening."""
+    """Start local MySQL automatically on Windows if MySQL mode is active and 3306 is not listening."""
     from dotenv import load_dotenv
 
     load_dotenv(ROOT_DIR / "backend" / ".env")
+    backend = os.getenv("DB_BACKEND", "auto").strip().lower()
+    if backend == "sqlite" or (backend == "auto" and not os.getenv("DB_HOST")):
+        return
+
     host = os.getenv("DB_HOST", "127.0.0.1")
     port = int(os.getenv("DB_PORT", "3306"))
 

@@ -2,6 +2,14 @@
 
 A full-stack IoT and telemetry web application for monitoring organic waste feedstock, anaerobic digester sensor metrics, biogas yield, CHP electricity generation, safety threshold alerts, and daily/monthly performance reports.
 
+## One-Click Cloud Deployment (Public HTTPS Link — Anytime, Anywhere)
+
+Deploy this repository directly to Render for a permanent, publicly trusted **`https://`** URL that runs 24/7 from any phone or computer (with zero database setup required — uses automatic SQLite mode in the cloud, and MySQL locally):
+
+[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/anupnaik3025/Biogas-generation-and-power-generation)
+
+The repo includes both [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile), so Render, Railway, Fly.io, or Cloud Run can build and launch the unified React + Flask/Waitress server in one click.
+
 ## Features
 
 - **System Dashboard**: 6 real-time KPI cards (`Biogas Yield`, `Electricity Generated`, `Waste Processed`, `Methane Purity (CH₄)`, `Digester Temperature`, `Active Power Output`), live backend/simulator status indicator, and dual real-time charts (`Biogas & Power Generation Trend` and `Live Sensor Pulse (5s Interval)`).
