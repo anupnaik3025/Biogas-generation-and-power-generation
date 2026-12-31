@@ -2,13 +2,17 @@
 
 A full-stack IoT and telemetry web application for monitoring organic waste feedstock, anaerobic digester sensor metrics, biogas yield, CHP electricity generation, safety threshold alerts, and daily/monthly performance reports.
 
-## One-Click Cloud Deployment (Public HTTPS Link — Anytime, Anywhere)
+## Live Website (Public HTTPS — Anytime, Anywhere)
 
-Deploy this repository directly to Render for a permanent, publicly trusted **`https://`** URL that runs 24/7 from any phone or computer (with zero database setup required — uses automatic SQLite mode in the cloud, and MySQL locally):
+- **Live Link**: **https://bioenergy-monitor-production.up.railway.app**
+
+Hosted on Railway with a publicly trusted HTTPS certificate, unified React + Flask/Waitress server, automatic 5-second simulator telemetry, and zero-config SQLite cloud database (MySQL automatically used locally).
+
+## One-Click Cloud Deployment
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/anupnaik3025/Biogas-generation-and-power-generation)
 
-The repo includes both [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile), so Render, Railway, Fly.io, or Cloud Run can build and launch the unified React + Flask/Waitress server in one click.
+The repo includes both [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile), so Railway, Render, Fly.io, or Cloud Run can build and launch the unified server in one click.
 
 ## Features
 
