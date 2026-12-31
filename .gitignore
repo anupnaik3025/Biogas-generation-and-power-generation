@@ -3,6 +3,7 @@
 __pycache__/
 *.py[cod]
 backend/.env
+backend/certs/
 
 # Node / Frontend
 frontend/node_modules/

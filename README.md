@@ -44,9 +44,10 @@ A full-stack IoT and telemetry web application for monitoring organic waste feed
 
 ```text
 biogas-monitor/
-├── run.py                        # Unified launcher (auto-starts MySQL, builds UI, runs Waitress)
+├── run.py                        # Unified launcher (auto-starts MySQL, builds UI, runs HTTPS + HTTP)
 ├── start-server.bat              # One-click Windows launcher
 ├── start-server-background.vbs   # Silent background launcher for Windows Startup
+├── trust-https-cert.bat          # One-time helper to trust local HTTPS certificate on Windows
 ├── backend/
 │   ├── .env.example
 │   ├── app.py
@@ -66,7 +67,7 @@ biogas-monitor/
         └── styles.css
 ```
 
-## Getting Started (Permanent Unified Server)
+## Getting Started (Permanent Secure HTTPS Server)
 
 ### 1. Database Setup
 Ensure MySQL is running (or let `run.py` auto-start local MySQL on Windows), then configure `backend/.env` from `backend/.env.example` (optional if using defaults; `app.py` also auto-initializes missing tables on startup):
@@ -87,9 +88,11 @@ python run.py
 
 On Windows you can also double-click **`start-server.bat`** (or use **`start-server-background.vbs`** in Windows Startup to keep it running permanently in the background).
 
-`python run.py` automatically starts local MySQL if needed, builds the React frontend (`frontend/dist`), initializes the database, starts the 5-second simulator (when `SIMULATE=true`), and serves both the web dashboard and `/api/*` endpoints together via **Waitress** at:
+`python run.py` automatically starts local MySQL if needed, builds the React frontend (`frontend/dist`), generates a local SAN TLS certificate (`backend/certs/cert.pem`, excluded from git), initializes the database, starts the 5-second simulator (when `SIMULATE=true`), and serves the application securely via **Cheroot (HTTPS)** + **Waitress (HTTP → HTTPS redirect)**:
 
-- **Website URL**: **`http://127.0.0.1:5050/`**
+- **Secure HTTPS Link**: **`https://127.0.0.1:5443/`** (also `https://localhost:5443/`)
+- **HTTP Redirect**: **`http://127.0.0.1:5050/`** automatically redirects browsers to HTTPS (`/api/*` stays accessible over HTTP for ESP32 devices)
+- **Trusting the Local Certificate (Optional)**: Double-click **`trust-https-cert.bat`** once on Windows and approve the prompt to remove browser self-signed certificate warnings.
 
 *(Optional frontend dev mode with hot reload: run `npm run dev` inside `frontend/` on `http://127.0.0.1:5173`, which proxies `/api` to `http://127.0.0.1:5050`.)*
 

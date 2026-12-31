@@ -5,13 +5,14 @@ import os
 import random
 import threading
 import time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import mysql.connector
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, request, send_from_directory
+from flask import Flask, Response, jsonify, redirect, request, send_from_directory
 from flask_cors import CORS
 
 BASE_DIR = Path(__file__).resolve().parent
@@ -228,6 +229,32 @@ def _hourly_trend(today_biogas, today_elec, latest_reading):
         }
         for slot, w in zip(slots, weights)
     ]
+
+
+@app.after_request
+def add_security_headers(response):
+    response.headers["X-Content-Type-Options"] = "nosniff"
+    response.headers["X-Frame-Options"] = "SAMEORIGIN"
+    response.headers["Referrer-Policy"] = "strict-origin-when-cross-origin"
+    host = (urlsplit(f"//{request.host}").hostname or "").lower()
+    # Skip HSTS on loopback hosts so browsers don't force other local HTTP ports to HTTPS
+    if request.is_secure and host not in ("localhost", "127.0.0.1", "::1"):
+        response.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    return response
+
+
+@app.before_request
+def redirect_http_browser_to_https():
+    """Redirect browser HTTP page requests to HTTPS when TLS is enabled, keeping /api/* open for ESP32."""
+    if os.getenv("ENABLE_HTTPS", "true").strip().lower() not in ("true", "1", "yes"):
+        return None
+    if request.is_secure or request.path.startswith("/api/"):
+        return None
+    https_port = int(os.getenv("HTTPS_PORT", "5443"))
+    parsed_host = urlsplit(f"//{request.host}").hostname or "127.0.0.1"
+    host_netloc = f"[{parsed_host}]" if ":" in parsed_host else parsed_host
+    target = f"https://{host_netloc}:{https_port}{request.full_path.rstrip('?')}"
+    return redirect(target, code=302)
 
 
 @app.errorhandler(mysql.connector.Error)
@@ -508,6 +535,79 @@ def serve_frontend(path):
     return send_from_directory(dist_root, "index.html", max_age=0)
 
 
+def ensure_tls_cert():
+    """Generate a local SAN TLS certificate (localhost, 127.0.0.1, ::1) if missing."""
+    import ipaddress
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import ExtendedKeyUsageOID, NameOID
+
+    cert_dir = BASE_DIR / "certs"
+    cert_file = cert_dir / "cert.pem"
+    key_file = cert_dir / "key.pem"
+
+    if not cert_file.exists() or not key_file.exists():
+        cert_dir.mkdir(parents=True, exist_ok=True)
+        key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+        subject = issuer = x509.Name(
+            [
+                x509.NameAttribute(NameOID.COMMON_NAME, "BIOENERGY MONITOR Localhost"),
+                x509.NameAttribute(NameOID.ORGANIZATION_NAME, "BIOENERGY MONITOR"),
+            ]
+        )
+        now = datetime.now(timezone.utc)
+        cert = (
+            x509.CertificateBuilder()
+            .subject_name(subject)
+            .issuer_name(issuer)
+            .public_key(key.public_key())
+            .serial_number(x509.random_serial_number())
+            .not_valid_before(now - timedelta(days=1))
+            .not_valid_after(now + timedelta(days=825))
+            .add_extension(
+                x509.SubjectAlternativeName(
+                    [
+                        x509.DNSName("localhost"),
+                        x509.IPAddress(ipaddress.IPv4Address("127.0.0.1")),
+                        x509.IPAddress(ipaddress.IPv6Address("::1")),
+                    ]
+                ),
+                critical=False,
+            )
+            .add_extension(x509.BasicConstraints(ca=True, path_length=None), critical=True)
+            .add_extension(
+                x509.KeyUsage(
+                    digital_signature=True,
+                    content_commitment=False,
+                    key_encipherment=True,
+                    data_encipherment=False,
+                    key_agreement=False,
+                    key_cert_sign=True,
+                    crl_sign=True,
+                    encipher_only=False,
+                    decipher_only=False,
+                ),
+                critical=True,
+            )
+            .add_extension(
+                x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),
+                critical=False,
+            )
+            .sign(key, hashes.SHA256())
+        )
+        key_file.write_bytes(
+            key.private_bytes(
+                encoding=serialization.Encoding.PEM,
+                format=serialization.PrivateFormat.TraditionalOpenSSL,
+                encryption_algorithm=serialization.NoEncryption(),
+            )
+        )
+        cert_file.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+    return cert_file, key_file
+
+
 def start_server():
     try:
         ensure_database()
@@ -521,14 +621,52 @@ def start_server():
             print("Initial simulator reading:", error)
         threading.Thread(target=simulator, daemon=True).start()
 
-    port = int(os.getenv("PORT", "5050"))
-    print(f"BIOENERGY MONITOR running at http://127.0.0.1:{port}")
+    http_port = int(os.getenv("PORT", "5050"))
+    https_port = int(os.getenv("HTTPS_PORT", "5443"))
+    enable_https = os.getenv("ENABLE_HTTPS", "true").strip().lower() in ("true", "1", "yes")
+
+    if enable_https:
+        try:
+            from cheroot.wsgi import Server as CherootServer
+            from cheroot.ssl.builtin import BuiltinSSLAdapter
+            from waitress import serve
+
+            cert_file, key_file = ensure_tls_cert()
+            https_server = CherootServer(("0.0.0.0", https_port), app, numthreads=8)
+            https_server.ssl_adapter = BuiltinSSLAdapter(str(cert_file), str(key_file))
+            https_errors = []
+
+            def _run_https():
+                try:
+                    https_server.start()
+                except Exception as exc:
+                    https_errors.append(exc)
+                    print("HTTPS server error:", exc)
+
+            threading.Thread(target=_run_https, daemon=True).start()
+            deadline = time.time() + 5.0
+            while not https_server.ready and not https_errors and time.time() < deadline:
+                time.sleep(0.05)
+
+            if https_errors:
+                raise https_errors[0]
+            if not https_server.ready:
+                raise TimeoutError(f"HTTPS server did not become ready on port {https_port}")
+
+            print(f"BIOENERGY MONITOR (HTTPS) running at https://127.0.0.1:{https_port}/")
+            print(f"BIOENERGY MONITOR (HTTP->HTTPS) running at http://127.0.0.1:{http_port}/")
+            serve(app, host="0.0.0.0", port=http_port, threads=8)
+            return
+        except Exception as error:
+            print("HTTPS init warning (falling back to HTTP):", error)
+
+    print(f"BIOENERGY MONITOR running at http://127.0.0.1:{http_port}/")
     try:
         from waitress import serve
 
-        serve(app, host="0.0.0.0", port=port, threads=8)
+        serve(app, host="0.0.0.0", port=http_port, threads=8)
     except ImportError:
-        app.run(host="0.0.0.0", port=port)  # fallback if waitress is not installed
+        app.run(host="0.0.0.0", port=http_port)  # fallback if waitress is not installed
 
 
 if __name__ == "__main__":

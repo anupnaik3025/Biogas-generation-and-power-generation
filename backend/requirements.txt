@@ -3,3 +3,5 @@ flask-cors
 mysql-connector-python
 python-dotenv
 waitress
+cheroot
+cryptography
