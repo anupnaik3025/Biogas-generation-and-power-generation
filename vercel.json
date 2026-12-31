@@ -7,7 +7,7 @@
       "destination": "https://bioenergy-monitor.up.railway.app/api/:path*"
     },
     {
-      "source": "/(.*)",
+      "source": "/((?!api/|assets/).*)",
       "destination": "/index.html"
     }
   ]
