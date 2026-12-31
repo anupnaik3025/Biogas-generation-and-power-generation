@@ -44,6 +44,7 @@ A full-stack IoT and telemetry web application for monitoring organic waste feed
 
 ```text
 biogas-monitor/
+├── run.py                  # Unified single-server launcher (builds React UI + serves Flask & API)
 ├── backend/
 │   ├── .env.example
 │   ├── app.py
@@ -63,37 +64,28 @@ biogas-monitor/
         └── styles.css
 ```
 
-## Getting Started
+## Getting Started (Unified Single Server)
 
 ### 1. Database Setup
-Ensure MySQL is running, then initialize the schema (the backend also auto-initializes missing tables on startup):
+Ensure MySQL is running, then configure `backend/.env` from `backend/.env.example` (optional if using defaults; `app.py` also auto-initializes missing tables on startup):
 
 ```bash
 mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
 ```
 
-### 2. Backend Setup
+### 2. Install Dependencies & Run (Single Command)
 
 ```bash
-cd backend
-cp .env.example .env   # Update DB credentials / PORT if needed
-python -m venv ../.venv
-../.venv/Scripts/activate   # On Linux/macOS: source ../.venv/bin/activate
-pip install -r requirements.txt
-python app.py
+python -m venv .venv
+.venv\Scripts\activate      # On Linux/macOS: source .venv/bin/activate
+pip install -r backend/requirements.txt
+cp backend/.env.example backend/.env
+python run.py
 ```
 
-By default `.env.example` runs Flask on port `5050` with `SIMULATE=true` enabled so live simulated readings are generated every 5 seconds.
+`python run.py` automatically builds the React frontend (`frontend/dist`), initializes the database if needed, starts the 5-second simulator (when `SIMULATE=true`), and serves both the web dashboard and `/api/*` endpoints together on **`http://127.0.0.1:5050`**.
 
-### 3. Frontend Setup
-
-```bash
-cd frontend
-npm install
-npm run dev
-```
-
-Vite serves the frontend on `http://127.0.0.1:5173` and proxies `/api` requests to `http://127.0.0.1:5050` (configurable via `VITE_API_TARGET`).
+*(Optional frontend dev mode with hot reload: run `npm run dev` inside `frontend/` on `http://127.0.0.1:5173`, which proxies `/api` to `http://127.0.0.1:5050`.)*
 
 ## ESP32 Sensor API
 

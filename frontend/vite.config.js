@@ -5,6 +5,9 @@ const apiTarget = process.env.VITE_API_TARGET || "http://127.0.0.1:5050";
 
 export default defineConfig({
   plugins: [react()], // enable JSX
+  build: {
+    chunkSizeWarningLimit: 700,
+  },
   server: {
     host: "127.0.0.1",
     port: 5173,

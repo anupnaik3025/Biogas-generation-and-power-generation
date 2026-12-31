@@ -11,16 +11,18 @@ from pathlib import Path
 
 import mysql.connector
 from dotenv import load_dotenv
-from flask import Flask, Response, jsonify, request
+from flask import Flask, Response, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 BASE_DIR = Path(__file__).resolve().parent
-SCHEMA_PATH = BASE_DIR.parent / "database" / "schema.sql"
+ROOT_DIR = BASE_DIR.parent
+SCHEMA_PATH = ROOT_DIR / "database" / "schema.sql"
+DIST_DIR = ROOT_DIR / "frontend" / "dist"
 load_dotenv(BASE_DIR / ".env")
 
-app = Flask(__name__)
+app = Flask(__name__, static_folder=None)
 app.json.sort_keys = False
-CORS(app)  # allow the React app to call this API
+CORS(app)  # allow cross-origin calls if running separate dev server
 _alert_lock = threading.Lock()
 
 
@@ -483,7 +485,30 @@ def download():
     )
 
 
-if __name__ == "__main__":
+@app.route("/", defaults={"path": ""})
+@app.route("/<path:path>")
+def serve_frontend(path):
+    """Serve the built React SPA and static assets from a single server."""
+    if path == "api" or path.startswith("api/"):
+        return jsonify(error="API endpoint not found"), 404
+
+    dist_root = DIST_DIR.resolve()
+    index_file = dist_root / "index.html"
+    if not index_file.exists():
+        return (
+            jsonify(error="Frontend build not found. Run 'npm run build' in frontend/ or launch via run.py."),
+            503,
+        )
+
+    if path:
+        target = (dist_root / path).resolve()
+        if target.is_file() and target.is_relative_to(dist_root):
+            return send_from_directory(dist_root, path)
+
+    return send_from_directory(dist_root, "index.html", max_age=0)
+
+
+def start_server():
     try:
         ensure_database()
     except Exception as error:
@@ -497,4 +522,9 @@ if __name__ == "__main__":
         threading.Thread(target=simulator, daemon=True).start()
 
     port = int(os.getenv("PORT", "5050"))
-    app.run(host="0.0.0.0", port=port)  # reachable by ESP32 on same Wi-Fi
+    print(f"BIOENERGY MONITOR running at http://127.0.0.1:{port}")
+    app.run(host="0.0.0.0", port=port)  # reachable by browser & ESP32 on same Wi-Fi
+
+
+if __name__ == "__main__":
+    start_server()
