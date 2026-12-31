@@ -1,1 +1,109 @@
-# Biogas-generation-and-power-generation
+# BIOENERGY MONITOR — Smart Biogas & Power Monitoring System
+
+A full-stack IoT and telemetry web application for monitoring organic waste feedstock, anaerobic digester sensor metrics, biogas yield, CHP electricity generation, safety threshold alerts, and daily/monthly performance reports.
+
+## Features
+
+- **System Dashboard**: 6 real-time KPI cards (`Biogas Yield`, `Electricity Generated`, `Waste Processed`, `Methane Purity (CH₄)`, `Digester Temperature`, `Active Power Output`), live backend/simulator status indicator, and dual real-time charts (`Biogas & Power Generation Trend` and `Live Sensor Pulse (5s Interval)`).
+- **Waste Management**: Log organic feedstock batches (`Food waste`, `Vegetable peels`, `Cow dung`, `Garden waste`, `Agricultural residue`), filter the ledger, delete entries, and inspect feedstock composition charts.
+- **Sensor Monitoring**: Live ESP32 / simulated telemetry stream (`temperature_c`, `pressure_kpa`, `gas_flow_lpm`, `methane_pct`, `power_kw`), 20-packet live trend graph, recent sensor log, and a built-in test payload sender for `/api/sensor-data`.
+- **Biogas Production & Electricity Generation**: Cumulative, latest, average, and peak KPIs, interactive 14-day output bar charts, and forms to record or update daily production totals.
+- **Alerts & Safety Thresholds**: Automatic open alerts when telemetry crosses safe operating bands or sensors disconnect, status filtering (`All`, `Open`, `Resolved`), single/bulk alert resolution, and configurable min/max limits for `temperature_c`, `pressure_kpa`, `gas_flow_lpm`, and `methane_pct`.
+- **Reports & Export**: Combined daily and monthly summaries of waste intake, biogas yield, conversion ratio, and electricity generation with one-click CSV export.
+
+## Working Screenshots
+
+### System Dashboard
+![System Dashboard](docs/screenshots/dashboard.png)
+
+### Waste Management
+![Waste Management](docs/screenshots/waste-management.png)
+
+### Sensor Monitoring
+![Sensor Monitoring](docs/screenshots/sensor-monitoring.png)
+
+### Biogas Production
+![Biogas Production](docs/screenshots/biogas-production.png)
+
+### Electricity Generation
+![Electricity Generation](docs/screenshots/electricity-generation.png)
+
+### Alerts & Safety Thresholds
+![Alerts and Safety Thresholds](docs/screenshots/alerts.png)
+
+### Reports & Export
+![Reports and Export](docs/screenshots/reports.png)
+
+## Tech Stack
+
+- **Frontend**: React 18, Vite 6, Recharts
+- **Backend**: Python 3.12, Flask, Flask-CORS, python-dotenv
+- **Database**: MySQL 8 (`mysql-connector-python`)
+
+## Project Structure
+
+```text
+biogas-monitor/
+├── backend/
+│   ├── .env.example
+│   ├── app.py
+│   └── requirements.txt
+├── database/
+│   └── schema.sql
+├── docs/
+│   └── screenshots/
+└── frontend/
+    ├── index.html
+    ├── package.json
+    ├── vite.config.js
+    └── src/
+        ├── App.jsx
+        ├── Icons.jsx
+        ├── main.jsx
+        └── styles.css
+```
+
+## Getting Started
+
+### 1. Database Setup
+Ensure MySQL is running, then initialize the schema (the backend also auto-initializes missing tables on startup):
+
+```bash
+mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
+```
+
+### 2. Backend Setup
+
+```bash
+cd backend
+cp .env.example .env   # Update DB credentials / PORT if needed
+python -m venv ../.venv
+../.venv/Scripts/activate   # On Linux/macOS: source ../.venv/bin/activate
+pip install -r requirements.txt
+python app.py
+```
+
+By default `.env.example` runs Flask on port `5050` with `SIMULATE=true` enabled so live simulated readings are generated every 5 seconds.
+
+### 3. Frontend Setup
+
+```bash
+cd frontend
+npm install
+npm run dev
+```
+
+Vite serves the frontend on `http://127.0.0.1:5173` and proxies `/api` requests to `http://127.0.0.1:5050` (configurable via `VITE_API_TARGET`).
+
+## ESP32 Sensor API
+
+Send live sensor readings from an ESP32 or HTTP client to `POST /api/sensor-data`:
+
+```json
+{
+  "temperature_c": 37.2,
+  "pressure_kpa": 4.5,
+  "gas_flow_lpm": 3.8,
+  "methane_pct": 63.0
+}
+```
