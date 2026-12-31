@@ -16,7 +16,11 @@ import {
 import { Icon } from "./Icons.jsx";
 
 const API = import.meta.env.VITE_API_URL || "/api";
-const todayISO = () => new Date().toISOString().slice(0, 10);
+const todayISO = () => {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+};
 const formatTime = (d) =>
   d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
 
