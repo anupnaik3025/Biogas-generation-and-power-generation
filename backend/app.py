@@ -523,7 +523,12 @@ def start_server():
 
     port = int(os.getenv("PORT", "5050"))
     print(f"BIOENERGY MONITOR running at http://127.0.0.1:{port}")
-    app.run(host="0.0.0.0", port=port)  # reachable by browser & ESP32 on same Wi-Fi
+    try:
+        from waitress import serve
+
+        serve(app, host="0.0.0.0", port=port, threads=8)
+    except ImportError:
+        app.run(host="0.0.0.0", port=port)  # fallback if waitress is not installed
 
 
 if __name__ == "__main__":

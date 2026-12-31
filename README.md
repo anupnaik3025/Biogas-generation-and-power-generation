@@ -44,7 +44,9 @@ A full-stack IoT and telemetry web application for monitoring organic waste feed
 
 ```text
 biogas-monitor/
-├── run.py                  # Unified single-server launcher (builds React UI + serves Flask & API)
+├── run.py                        # Unified launcher (auto-starts MySQL, builds UI, runs Waitress)
+├── start-server.bat              # One-click Windows launcher
+├── start-server-background.vbs   # Silent background launcher for Windows Startup
 ├── backend/
 │   ├── .env.example
 │   ├── app.py
@@ -64,10 +66,10 @@ biogas-monitor/
         └── styles.css
 ```
 
-## Getting Started (Unified Single Server)
+## Getting Started (Permanent Unified Server)
 
 ### 1. Database Setup
-Ensure MySQL is running, then configure `backend/.env` from `backend/.env.example` (optional if using defaults; `app.py` also auto-initializes missing tables on startup):
+Ensure MySQL is running (or let `run.py` auto-start local MySQL on Windows), then configure `backend/.env` from `backend/.env.example` (optional if using defaults; `app.py` also auto-initializes missing tables on startup):
 
 ```bash
 mysql -h 127.0.0.1 -P 3306 -u root < database/schema.sql
@@ -83,7 +85,11 @@ cp backend/.env.example backend/.env
 python run.py
 ```
 
-`python run.py` automatically builds the React frontend (`frontend/dist`), initializes the database if needed, starts the 5-second simulator (when `SIMULATE=true`), and serves both the web dashboard and `/api/*` endpoints together on **`http://127.0.0.1:5050`**.
+On Windows you can also double-click **`start-server.bat`** (or use **`start-server-background.vbs`** in Windows Startup to keep it running permanently in the background).
+
+`python run.py` automatically starts local MySQL if needed, builds the React frontend (`frontend/dist`), initializes the database, starts the 5-second simulator (when `SIMULATE=true`), and serves both the web dashboard and `/api/*` endpoints together via **Waitress** at:
+
+- **Website URL**: **`http://127.0.0.1:5050/`**
 
 *(Optional frontend dev mode with hot reload: run `npm run dev` inside `frontend/` on `http://127.0.0.1:5173`, which proxies `/api` to `http://127.0.0.1:5050`.)*
 
